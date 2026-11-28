@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>backgammon</title>
+  <link rel="manifest" href="./manifest.json" />
+  <meta name="theme-color" content="#e6e6e6" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="backgammon" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
+  <link rel="apple-touch-icon" href="./icon-192.png" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="orientation-guard">
+    <div class="guard-icon">&#8635;</div>
+    <div>rotate to landscape</div>
+  </div>
+
+  <div id="install-banner" class="hidden">
+    <span>install as app: tap <strong>share</strong> → <strong>add to home screen</strong></span>
+    <button id="install-close" aria-label="dismiss">&#x2715;</button>
+  </div>
+
+  <div id="update-banner">
+    <span>update available — <a href="#" id="update-link">reload</a></span>
+    <span id="update-close">&#x2715;</span>
+  </div>
+
+  <div class="stage">
+    <!-- Left quiet margin rail -->
+    <aside class="rail left-rail">
+      <div class="rail-nav">
+        <button id="menuBtn" class="rail-action">menu</button>
+        <button id="insightsBtn" class="rail-action subtle">insights</button>
+        <button id="movesBtn" class="rail-action subtle">moves</button>
+      </div>
+
+      <div class="rail-meta">
+        <div id="matchPill" class="meta-line strong">m5 · 0–0</div>
+        <div id="crawfordPill" class="meta-line warn hidden">crawford</div>
+        <div class="meta-line">w <strong id="whitePips">167</strong></div>
+        <div class="meta-line">b <strong id="blackPips">167</strong></div>
+      </div>
+
+      <button id="coachPillBtn" class="rail-action subtle" title="view insights & moves">
+        <span id="prTag">pr —</span>
+      </button>
+    </aside>
+
+    <!-- Center crisp flat board -->
+    <main class="board-stage">
+      <svg id="bgBoard" viewBox="0 0 880 540" preserveAspectRatio="xMidYMid meet" aria-label="backgammon board"></svg>
+      <div id="coachStrip" class="coach-strip">
+        <span id="coachGradeDot" class="grade-dot"></span>
+        <span id="coachShortText">tap roll to begin</span>
+      </div>
+    </main>
+
+    <!-- Right quiet margin rail -->
+    <aside class="rail right-rail">
+      <button id="doubleBtn" class="rail-action hidden">double</button>
+      <button id="primaryBtn" class="rail-action primary">roll</button>
+      <button id="undoBtn" class="rail-action" disabled>undo</button>
+    </aside>
+  </div>
+
+  <!-- Centered Cube Offer Modal -->
+  <div id="cubeModal" class="modal-backdrop hidden">
+    <div class="modal-sheet">
+      <div class="modal-kicker">doubling cube</div>
+      <h2 id="cubeModalTitle">ai doubles to 2</h2>
+      <p id="cubeModalDetail" class="modal-sub">match to 5 · you 0 – 0 ai</p>
+      <div class="modal-actions">
+        <button id="dropCubeBtn" class="sheet-btn">drop</button>
+        <button id="takeCubeBtn" class="sheet-btn primary">take</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Centered Full-Screen Minimalist Menu Overlay -->
+  <div id="menuOverlay" class="menu-overlay hidden">
+    <div class="menu-shell">
+      <div class="menu-head">
+        <h1>backgammon</h1>
+        <nav class="menu-tabs">
+          <button class="tab-btn active" data-tab="options">options</button>
+          <button class="tab-btn" data-tab="insights">insights</button>
+          <button class="tab-btn" data-tab="moves">moves</button>
+        </nav>
+        <button id="closeMenuBtn" class="rail-action">resume</button>
+      </div>
+
+      <!-- Tab 1: Options -->
+      <div id="tab-options" class="tab-panel">
+        <div class="opt-grid">
+          <div class="opt-row">
+            <span class="opt-label">ai strength</span>
+            <div class="seg-group" id="levelSeg">
+              <button class="seg" data-val="1">1</button>
+              <button class="seg" data-val="2">2</button>
+              <button class="seg" data-val="3">3</button>
+              <button class="seg active" data-val="4">4</button>
+              <button class="seg" data-val="5">5</button>
+            </div>
+          </div>
+
+          <div class="opt-row">
+            <span class="opt-label">match length</span>
+            <div class="seg-group" id="matchSeg">
+              <button class="seg" data-val="0">money</button>
+              <button class="seg" data-val="3">3 pt</button>
+              <button class="seg active" data-val="5">5 pt</button>
+              <button class="seg" data-val="7">7 pt</button>
+            </div>
+          </div>
+
+          <div class="opt-row">
+            <span class="opt-label">smart auto-roll</span>
+            <button id="autoRollToggle" class="pill-switch on" aria-pressed="true">on</button>
+          </div>
+
+          <div class="opt-row">
+            <span class="opt-label">equity coach</span>
+            <button id="coachToggle" class="pill-switch on" aria-pressed="true">on</button>
+          </div>
+        </div>
+
+        <div class="menu-footer-actions">
+          <button id="hintBtn" class="sheet-btn">hint (top 3)</button>
+          <button id="newMatchBtn" class="sheet-btn primary">new match</button>
+        </div>
+      </div>
+
+      <!-- Tab 2: Over-Time Insights & Heuristic Tutor -->
+      <div id="tab-insights" class="tab-panel hidden">
+        <div class="insights-top">
+          <div class="spark-card">
+            <div class="section-head">
+              <span>pr over time (lower is better)</span>
+              <span id="avgPrLabel">avg pr —</span>
+            </div>
+            <svg id="prSparkline" viewBox="0 0 280 64" preserveAspectRatio="none"></svg>
+          </div>
+          <div class="tutor-card">
+            <div class="section-head">
+              <span>pattern tutor</span>
+              <span id="gamesPlayedLabel">0 games</span>
+            </div>
+            <div id="tutorNotes" class="tutor-notes">
+              play a few turns to build your personal mistake profile.
+            </div>
+          </div>
+        </div>
+        <div id="categoryBars" class="cat-grid"></div>
+        <div class="menu-footer-actions">
+          <button id="resetHistoryBtn" class="sheet-btn">reset stats</button>
+        </div>
+      </div>
+
+      <!-- Tab 3: Annotated Moves -->
+      <div id="tab-moves" class="tab-panel hidden">
+        <div class="section-head">
+          <span>current game</span>
+          <span id="drawerPr">pr —</span>
+        </div>
+        <div id="coachDetailBox" class="coach-detail">make a move to see equity analysis.</div>
+        <div id="moveLog" class="move-log"></div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="app.js"></script>
+  <script>
+    (function () {
+      var guard = document.getElementById('orientation-guard');
+      function checkOrientation() {
+        var isTouch = window.matchMedia('(pointer: coarse)').matches || /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+        var portrait = window.innerHeight > window.innerWidth;
+        guard.style.display = (isTouch && portrait) ? 'flex' : 'none';
+      }
+      checkOrientation();
+      window.addEventListener('orientationchange', checkOrientation);
+      window.addEventListener('resize', checkOrientation);
+    })();
+
+    (function () {
+      var isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+      var isStandalone = window.navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
+      var dismissed = localStorage.getItem('bgm_install_dismissed') === '1';
+      if (isIOS && !isStandalone && !dismissed) {
+        var b = document.getElementById('install-banner');
+        b.classList.remove('hidden');
+        document.getElementById('install-close').addEventListener('click', function () {
+          b.classList.add('hidden');
+          localStorage.setItem('bgm_install_dismissed', '1');
+        });
+      }
+    })();
+
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', function () {
+        navigator.serviceWorker.register('./sw.js')
+          .then(function (registration) {
+            registration.addEventListener('updatefound', function () {
+              var newWorker = registration.installing;
+              if (!newWorker) return;
+              newWorker.addEventListener('statechange', function () {
+                if (newWorker.state === 'activated' && navigator.serviceWorker.controller) {
+                  document.getElementById('update-banner').style.display = 'flex';
+                }
+              });
+            });
+          })
+          .catch(function (err) { console.error('SW registration failed:', err); });
+      });
+
+      document.getElementById('update-link').addEventListener('click', function (e) {
+        e.preventDefault();
+        window.location.reload();
+      });
+      document.getElementById('update-close').addEventListener('click', function () {
+        document.getElementById('update-banner').style.display = 'none';
+      });
+    }
+  </script>
+</body>
+</html>

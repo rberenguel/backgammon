@@ -1,0 +1,13 @@
+# Local Python benchmark environment (contains offline gnubg-nn oracle)
+.venv/
+__pycache__/
+
+# PlatformIO build artifacts
+x4-firmware/.pio/
+
+# Raw float32 training checkpoints & atomic temp files
+trainer/*.bin
+*.tmp
+
+# OS / editor noise
+.DS_Store
