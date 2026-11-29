@@ -158,18 +158,24 @@ std::mutex g_export_mu;
 
 template <int N_IN>
 void write_net_arrays(FILE* fp, const MlpNet<N_IN>& net, const char* prefix) {
-    float max_abs = 1e-6f;
-    for (int i = 0; i < N_IN; ++i)
+    float row_scale[N_IN];
+    for (int i = 0; i < N_IN; ++i) {
+        float max_abs = 1e-6f;
         for (int j = 0; j < HID; ++j)
             max_abs = std::max(max_abs, std::abs(net.w1[i][j]));
-    float scale = max_abs / 127.0f;
+        row_scale[i] = max_abs / 127.0f;
+    }
 
-    std::fprintf(fp, "constexpr float %s_W1_SCALE = %.9gf;\n", prefix, scale);
+    std::fprintf(fp, "constexpr float %s_W1_SCALE[%d] = {\n  ", prefix, N_IN);
+    for (int i = 0; i < N_IN; ++i)
+        std::fprintf(fp, "%.7gf%s", row_scale[i], (i + 1 < N_IN) ? ((i % 8 == 7) ? ",\n  " : ",") : "");
+    std::fprintf(fp, "\n};\n\n");
+
     std::fprintf(fp, "alignas(4) constexpr int8_t %s_W1[%d][%d] = {\n", prefix, N_IN, HID);
     for (int i = 0; i < N_IN; ++i) {
         std::fprintf(fp, "  {");
         for (int j = 0; j < HID; ++j) {
-            int q = static_cast<int>(std::lround(net.w1[i][j] / scale));
+            int q = static_cast<int>(std::lround(net.w1[i][j] / row_scale[i]));
             if (q < -127) q = -127;
             if (q >  127) q =  127;
             std::fprintf(fp, "%d%s", q, (j + 1 < HID) ? "," : "");

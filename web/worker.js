@@ -57,6 +57,34 @@ self.onmessage = async (e) => {
   try {
     const m = await ensureLoaded();
 
+    if (msg.type === 'restore') {
+      m._bg_match_reset(msg.matchTarget ?? 5);
+      if (msg.whiteScore > 0) m._bg_match_record_win(1, msg.whiteScore);
+      if (msg.blackScore > 0) m._bg_match_record_win(-1, msg.blackScore);
+      m._bg_match_next_game();
+      let c = 1;
+      while (c < (msg.cubeValue || 1)) {
+        const doubler = (msg.cubeOwner === 1) ? -1 : 1;
+        m._bg_match_accept_double(doubler);
+        c *= 2;
+      }
+      writeBoard(m, msg.board);
+      self.postMessage({
+        type: 'board',
+        id: msg.id,
+        board: readBoard(m),
+        restored: true,
+        match: {
+          cubeValue: m._bg_match_cube_value(),
+          cubeOwner: msg.cubeOwner || 0,
+          isCrawford: m._bg_match_is_crawford() === 1,
+          whiteCanDouble: m._bg_match_can_double(1) === 1,
+          blackCanDouble: m._bg_match_can_double(-1) === 1,
+        },
+      });
+      return;
+    }
+
     if (msg.type === 'init') {
       m._bg_init();
       if (typeof msg.matchTarget === 'number') {

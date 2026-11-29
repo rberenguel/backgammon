@@ -118,6 +118,15 @@
           </div>
 
           <div class="opt-row">
+            <span class="opt-label">ai speed</span>
+            <div class="seg-group" id="speedSeg">
+              <button class="seg" data-val="slow">slow</button>
+              <button class="seg active" data-val="normal">normal</button>
+              <button class="seg" data-val="fast">fast</button>
+            </div>
+          </div>
+
+          <div class="opt-row">
             <span class="opt-label">smart auto-roll</span>
             <button id="autoRollToggle" class="pill-switch on" aria-pressed="true">on</button>
           </div>
@@ -130,23 +139,25 @@
 
         <div class="menu-footer-actions">
           <button id="hintBtn" class="sheet-btn">hint (top 3)</button>
+          <button id="resignBtn" class="sheet-btn">resign</button>
           <button id="newMatchBtn" class="sheet-btn primary">new match</button>
         </div>
       </div>
 
-      <!-- Tab 2: Over-Time Insights & Heuristic Tutor -->
+      <!-- Tab 2: Over-Time Insights & Standalone Super Coach -->
       <div id="tab-insights" class="tab-panel hidden">
         <div class="insights-top">
           <div class="spark-card">
             <div class="section-head">
-              <span>pr over time (lower is better)</span>
-              <span id="avgPrLabel">avg pr —</span>
+              <span>weighted pr trend (lower is better)</span>
+              <span id="avgPrLabel">weighted pr —</span>
             </div>
-            <svg id="prSparkline" viewBox="0 0 280 64" preserveAspectRatio="none"></svg>
+            <svg id="prSparkline" viewBox="0 0 280 68" preserveAspectRatio="none"></svg>
+            <div id="overallTrendNote" class="spark-sub">play a few games to see your weighted trendline.</div>
           </div>
           <div class="tutor-card">
             <div class="section-head">
-              <span>pattern tutor</span>
+              <span>super coach summary</span>
               <span id="gamesPlayedLabel">0 games</span>
             </div>
             <div id="tutorNotes" class="tutor-notes">
@@ -160,14 +171,22 @@
         </div>
       </div>
 
-      <!-- Tab 3: Annotated Moves -->
+      <!-- Tab 3: Annotated Moves & Interactive Review Board -->
       <div id="tab-moves" class="tab-panel hidden">
         <div class="section-head">
-          <span>current game</span>
-          <span id="drawerPr">pr —</span>
+          <span>current game (tap any move to inspect board)</span>
+          <span style="display:flex;align-items:center;gap:8px">
+            <span id="drawerPr">pr —</span>
+            <button id="exportBgBtn" class="strip-btn">copy log</button>
+          </span>
         </div>
-        <div id="coachDetailBox" class="coach-detail">make a move to see equity analysis.</div>
-        <div id="moveLog" class="move-log"></div>
+        <div class="moves-review-layout">
+          <div class="review-board-card">
+            <svg id="bgReviewBoard" viewBox="0 0 440 270" preserveAspectRatio="xMidYMid meet"></svg>
+            <div id="coachDetailBox" class="coach-detail">tap any move to inspect the position and recommended play.</div>
+          </div>
+          <div id="moveLog" class="move-log"></div>
+        </div>
       </div>
     </div>
   </div>

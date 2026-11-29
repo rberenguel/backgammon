@@ -245,7 +245,7 @@ html, body {
 }
 
 .menu-shell {
-  width: min(640px, 100%);
+  width: min(920px, 100%);
   max-height: 100%;
   display: flex;
   flex-direction: column;
@@ -389,8 +389,14 @@ html, body {
 
 #prSparkline {
   width: 100%;
-  height: 64px;
+  height: 68px;
   display: block;
+}
+
+.spark-sub {
+  font-size: 0.72rem;
+  color: var(--ink-soft);
+  line-height: 1.35;
 }
 
 .tutor-notes {
@@ -405,30 +411,71 @@ html, body {
 }
 
 .tutor-notes li {
-  margin-bottom: 4px;
+  margin-bottom: 5px;
 }
 
 .cat-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
   gap: 8px;
 }
 
 .cat-item {
   background: #ffffff;
   border: 1px solid var(--line);
-  padding: 7px 10px;
-  font-size: 0.76rem;
+  padding: 9px 11px;
+  font-size: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  cursor: pointer;
+  transition: border-color 0.12s ease;
 }
+
+.cat-item:hover { border-color: var(--ink-soft); }
+.cat-item.open { border-color: var(--ink); grid-column: 1 / -1; }
 
 .cat-item-top {
   display: flex;
   justify-content: space-between;
-  margin-bottom: 4px;
+  align-items: center;
+  gap: 8px;
+}
+
+.cat-item-title {
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.cat-item-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.cat-chev {
+  color: var(--ink-faint);
+  font-size: 0.8rem;
+  margin-left: 2px;
+  transition: transform 0.12s ease;
+}
+
+.cat-item.open .cat-chev {
+  transform: rotate(90deg);
+  color: var(--ink);
+}
+
+.cat-mini-svg {
+  width: 52px;
+  height: 15px;
+  display: inline-block;
+  vertical-align: middle;
 }
 
 .cat-bar-bg {
-  height: 4px;
+  height: 3px;
   background: #ececec;
 }
 
@@ -437,12 +484,109 @@ html, body {
   background: var(--ink);
 }
 
+.cat-trend {
+  font-size: 0.71rem;
+  line-height: 1.35;
+  color: var(--ink-soft);
+}
+
+.cat-trend strong {
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.cat-trend.good strong {
+  color: #2f5e3e;
+}
+
+.cat-trend.warn strong {
+  color: #8c3a2b;
+}
+
+.cat-details {
+  display: none;
+  flex-direction: column;
+  gap: 6px;
+  border-top: 1px solid #ececec;
+  padding-top: 7px;
+  margin-top: 2px;
+}
+
+.cat-item.open .cat-details { display: flex; }
+
+.cat-coach-line {
+  font-size: 0.74rem;
+  line-height: 1.42;
+  color: var(--ink);
+}
+
+.cat-coach-line .k {
+  color: var(--ink-soft);
+}
+
+.cat-example {
+  font-size: 0.71rem;
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.cat-templates { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 4px; }
+.cat-tpl-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: #fafafa;
+  border: 1px solid #e6e6e6;
+  padding: 6px 8px;
+  flex: 1 1 240px;
+}
+.cat-tpl-box p { margin: 0; font-size: 0.7rem; line-height: 1.35; color: var(--ink-soft); }
+.cat-tpl-box strong { display: block; color: var(--ink); font-weight: 500; margin-bottom: 2px; }
+
+.moves-review-layout {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+  gap: 10px;
+  min-height: 0;
+  flex: 1;
+}
+@media (max-width: 560px) { .moves-review-layout { grid-template-columns: 1fr; } }
+
+.review-board-card {
+  background: #ffffff;
+  border: 1px solid var(--line);
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+#bgReviewBoard {
+  width: 100%;
+  height: clamp(190px, 48vh, 380px);
+  display: block;
+}
+
+.log-row { cursor: pointer; }
+.log-row:hover { border-color: var(--ink-soft); }
+.log-row.selected { border-color: var(--ink); background: #f6f6f6; }
+
 .section-head {
   display: flex;
   justify-content: space-between;
   align-items: center;
   font-size: 0.76rem;
   color: var(--ink-soft);
+}
+
+.strip-btn {
+  border: 1px solid var(--ink);
+  background: #ffffff;
+  color: var(--ink);
+  padding: 1px 7px;
+  font-family: inherit;
+  font-size: 0.7rem;
+  cursor: pointer;
 }
 
 .coach-detail {
@@ -454,7 +598,7 @@ html, body {
 }
 
 .move-log {
-  max-height: 220px;
+  max-height: clamp(220px, 56vh, 520px);
   overflow-y: auto;
   display: flex;
   flex-direction: column;

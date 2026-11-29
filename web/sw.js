@@ -1,4 +1,4 @@
-const CACHE = 'backgammon-v0.5.0';
+const CACHE = 'backgammon-v0.8.0';
 const PRECACHE = [
   './',
   './index.html',

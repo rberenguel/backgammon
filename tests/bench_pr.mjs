@@ -10,6 +10,8 @@ function readBoard() {
     pts,
     wb: mod._bg_get_white_bar(),
     bb: mod._bg_get_black_bar(),
+    wo: mod._bg_get_white_off(),
+    bo: mod._bg_get_black_off(),
     turn: mod._bg_get_turn(),
   };
 }
@@ -66,7 +68,7 @@ for (const lvl of levels) {
           // Restore before, generate, apply i
           mod._bg_init();
           for (let p = 1; p <= 24; p++) mod._bg_set_point(p, before.pts[p - 1]);
-          mod._bg_set_meta(before.wb, before.bb, 0, 0, before.turn);
+          mod._bg_set_meta(before.wb, before.bb, before.wo, before.bo, before.turn);
           mod._bg_gen_moves(d1, d2);
           mod._bg_apply_move(i);
           candidates.push(toGnubg(readBoard()));
@@ -77,7 +79,7 @@ for (const lvl of levels) {
       // Restore & apply chosen move
       mod._bg_init();
       for (let p = 1; p <= 24; p++) mod._bg_set_point(p, before.pts[p - 1]);
-      mod._bg_set_meta(before.wb, before.bb, 0, 0, before.turn);
+      mod._bg_set_meta(before.wb, before.bb, before.wo, before.bo, before.turn);
       mod._bg_gen_moves(d1, d2);
       mod._bg_apply_move(chosen);
       plies++;

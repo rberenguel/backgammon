@@ -3,17 +3,7 @@
 #include <cstdint>
 #include <cstddef>
 
-// Minimal stub so GfxRenderer compiles without SdFat (Backgammon uses pure vector graphics)
-struct FsFile {
-  explicit operator bool() const { return false; }
-  int read() { return -1; }
-  int read(void*, size_t) { return 0; }
-  bool seekSet(uint64_t) { return false; }
-  bool seekCur(int64_t) { return false; }
-  bool seek(uint64_t) { return false; }
-  uint64_t position() const { return 0; }
-  uint64_t size() const { return 0; }
-};
+#include <SdFat.h>
 
 #include "BitmapHelpers.h"
 

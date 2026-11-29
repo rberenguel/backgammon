@@ -11,6 +11,7 @@
 #include <builtinFonts/ubuntu_12_bold.h>
 
 #include "bg_engine.hpp"
+#include "bg_coach_sd.hpp"
 
 #include <cstdio>
 #include <cstring>
@@ -52,17 +53,22 @@ enum Phase {
 
 Phase g_phase = PHASE_WAIT_ROLL;
 int g_d1 = 0, g_d2 = 0;
-int g_aiLevel = 3; // Level 3 = 1-ply top-8 (~150ms on ESP32-C3)
+int g_aiLevel = 2; // Level 2 = 0-ply v3 (PR 2.9, ~50ms on ESP32-C3; Lv3 = 1-ply)
 int g_matchTarget = 5; // 0=Money, 3, 5, 7
 bool g_showEquity = true;
 bool g_whiteTop = false; // You (White) always bear off on the BOTTOM-LEFT (clockwise)!
 uint32_t g_lastAiDestMask = 0; // bitmask of points 1..24 where AI just landed checkers
 bool g_isOpeningRoll = true;
 
-// Overlay Menu state
+// Overlay Menu & Super Coach Insights state
 bool g_menuOpen = false;
+bool g_insightsOpen = false;
+int g_insightsPage = 0;
 int g_menuCursor = 0;
-constexpr int MENU_ITEM_COUNT = 6;
+constexpr int MENU_ITEM_COUNT = 9;
+
+// Persistent SD Card Super Coach & Multi-Player Profile Store
+bg_coach::SDProfileStore g_store;
 
 // Landscape ergonomic button mapping (Xteink X4 held in LandscapeCounterClockwise):
 //   Top/side rocker: BTN_UP or BTN_DOWN -> Menu Overlay
@@ -83,7 +89,11 @@ int g_chosenCount = 0;
 int g_selectedFrom = -1; // -1 = choosing source, else point (1..24 or 25=bar)
 int g_cursorIdx = 0;
 
-// Coach / PR tracking
+// Coach / PR tracking (separate per-game vs cumulative match!)
+float g_gameEqLoss = 0.0f;
+int g_gameDecisions = 0;
+int g_gameBlunders = 0;
+int g_gamePlyCount = 0;
 float g_totalEqLoss = 0.0f;
 int g_gradedDecisions = 0;
 int g_blunders = 0;
@@ -356,16 +366,17 @@ void draw_screen(bool forceFull = false) {
     const int boardTop = hudH;
     const int boardBot = H - 4; // Respect X4 bottom bezel margin
 
-    // 1. Top inverted HUD bar
+    // 1. Top inverted HUD bar (always shows active player profile name clearly!)
     g_gfx.fillRect(0, 0, W, hudH, true);
-    char hudLeft[72], hudMid[48], hudRight[64];
+    char hudLeft[80], hudMid[48], hudRight[64];
     if (g_match.target_points > 0) {
-        std::snprintf(hudLeft, sizeof(hudLeft), "M%d %d-%d  W:%dp B:%dp",
-                      g_match.target_points, g_match.white_score, g_match.black_score,
+        std::snprintf(hudLeft, sizeof(hudLeft), "%s · M%d %d-%d  W:%d B:%d",
+                      g_store.active_name(), g_match.target_points,
+                      g_match.white_score, g_match.black_score,
                       g_preview.pip_count(bg::WHITE), g_preview.pip_count(bg::BLACK));
     } else {
-        std::snprintf(hudLeft, sizeof(hudLeft), "%d-%d  W:%dp B:%dp",
-                      g_match.white_score, g_match.black_score,
+        std::snprintf(hudLeft, sizeof(hudLeft), "%s · %d-%d  W:%d B:%d",
+                      g_store.active_name(), g_match.white_score, g_match.black_score,
                       g_preview.pip_count(bg::WHITE), g_preview.pip_count(bg::BLACK));
     }
     if (g_match.is_crawford_game) {
@@ -376,8 +387,8 @@ void draw_screen(bool forceFull = false) {
         else std::snprintf(hudMid, sizeof(hudMid), "[--][--]");
     }
 
-    if (g_gradedDecisions > 0) {
-        float pr = (g_totalEqLoss / static_cast<float>(g_gradedDecisions)) * 500.0f;
+    if (g_gameDecisions > 0) {
+        float pr = (g_gameEqLoss / static_cast<float>(g_gameDecisions)) * 500.0f;
         std::snprintf(hudRight, sizeof(hudRight), "Lv%d  |  PR %.1f  |  %d%%",
                       g_aiLevel, pr, g_gpio.getBatteryPercentage());
     } else {
@@ -583,12 +594,12 @@ void draw_screen(bool forceFull = false) {
             btnLabels[0] = (g_matchWinner != 0) ? "NEW" : "NEXT";
             btnLabels[1] = "";
             btnLabels[2] = "";
-            btnLabels[3] = "";
+            btnLabels[3] = "MENU";
         } else if (g_phase == PHASE_WAIT_ROLL) {
             btnLabels[0] = "ROLL";
             btnLabels[1] = g_match.can_double(bg::WHITE) ? "DBL" : "";
             btnLabels[2] = "";
-            btnLabels[3] = "";
+            btnLabels[3] = "MENU";
         } else {
             btnLabels[0] = (g_stepInfo.completedMoveIndex >= 0) ? "DONE" : "OK";
             btnLabels[1] = (g_selectedFrom >= 0) ? "BACK" : ((g_chosenCount > 0) ? "UNDO" : "BACK");
@@ -683,44 +694,264 @@ void draw_screen(bool forceFull = false) {
         g_gfx.drawCenteredText(FONT_SM, my + 136, "Top1: TAKE   |   Top2: DROP", true, EpdFontFamily::BOLD);
     }
 
-    // 4b. Centered Modal Overlay Menu
+    // 4b. Centered Modal Overlay Menu (9 items, crisp monochrome)
     if (g_menuOpen) {
-        const int mw = 360;
-        const int mh = 282;
+        const int mw = 390;
+        const int mh = 358;
         const int mx = (W - mw) / 2;
         const int my = (H - mh) / 2;
 
         g_gfx.fillRect(mx - 4, my - 4, mw + 8, mh + 8, false);
         g_gfx.drawRect(mx, my, mw, mh, 3, true);
-        g_gfx.fillRect(mx, my, mw, 34, true);
-        g_gfx.drawCenteredText(FONT_MD, my + 4, "BACKGAMMON MENU", false, EpdFontFamily::BOLD);
+        g_gfx.fillRect(mx, my, mw, 32, true);
+        g_gfx.drawCenteredText(FONT_MD, my + 3, "BACKGAMMON MENU", false, EpdFontFamily::BOLD);
 
-        char items[MENU_ITEM_COUNT][48];
+        char items[MENU_ITEM_COUNT][52];
         std::snprintf(items[0], sizeof(items[0]), "Resume Game");
-        std::snprintf(items[1], sizeof(items[1]), "AI Level:  Lv%d", g_aiLevel);
-        if (g_matchTarget == 0) std::snprintf(items[2], sizeof(items[2]), "Match:  Money (Unlimited)");
-        else std::snprintf(items[2], sizeof(items[2]), "Match:  %d Points", g_matchTarget);
-        std::snprintf(items[3], sizeof(items[3]), "Equity Coach:  %s", g_showEquity ? "ON" : "OFF");
-        std::snprintf(items[4], sizeof(items[4]), "New Match");
-        std::snprintf(items[5], sizeof(items[5]), "Sleep Device");
+        std::snprintf(items[1], sizeof(items[1]), "Coach Insights (%d games)", g_store.profile.game_count);
+        std::snprintf(items[2], sizeof(items[2]), "Player: %s [%s]", g_store.active_name(), g_store.sdReady ? "SD" : "RAM");
+        std::snprintf(items[3], sizeof(items[3]), "AI Level:  Lv%d", g_aiLevel);
+        if (g_matchTarget == 0) std::snprintf(items[4], sizeof(items[4]), "Match:  Money (Unlimited)");
+        else std::snprintf(items[4], sizeof(items[4]), "Match:  %d Points", g_matchTarget);
+        std::snprintf(items[5], sizeof(items[5]), "Equity Coach:  %s", g_showEquity ? "ON" : "OFF");
+        std::snprintf(items[6], sizeof(items[6]), "Resign Game");
+        std::snprintf(items[7], sizeof(items[7]), "New Match");
+        std::snprintf(items[8], sizeof(items[8]), "Sleep Device");
 
         for (int i = 0; i < MENU_ITEM_COUNT; ++i) {
-            int iy = my + 42 + i * 34;
+            int iy = my + 38 + i * 32;
             bool sel = (i == g_menuCursor);
             if (sel) {
-                g_gfx.fillRect(mx + 14, iy, mw - 28, 30, true);
+                g_gfx.fillRect(mx + 12, iy, mw - 24, 28, true);
             }
-            g_gfx.drawText(FONT_SM, mx + 26, iy + 5, items[i], !sel, EpdFontFamily::BOLD);
+            g_gfx.drawText(FONT_SM, mx + 24, iy + 4, items[i], !sel, EpdFontFamily::BOLD);
         }
 
-        g_gfx.drawLine(mx + 12, my + mh - 30, mx + mw - 12, my + mh - 30, 1, true);
-        g_gfx.drawCenteredText(FONT_XS, my + mh - 22, "Side:Menu | OK/Back | Prev/Next", true, EpdFontFamily::REGULAR);
+        g_gfx.drawLine(mx + 12, my + mh - 28, mx + mw - 12, my + mh - 28, 1, true);
+        g_gfx.drawCenteredText(FONT_XS, my + mh - 20, "Side:Menu | OK/Back | Prev/Next", true, EpdFontFamily::REGULAR);
     }
 
     // Refresh display
     bool doFull = forceFull || (++g_fastRefreshCount >= 14);
     if (doFull) g_fastRefreshCount = 0;
     g_gfx.displayBuffer(doFull ? HalDisplay::FULL_REFRESH : HalDisplay::FAST_REFRESH);
+}
+
+// ============================================================================
+// Full-Screen 800x480 E-Ink Super Coach Insights Screen
+// ============================================================================
+void draw_insights_screen(bool fullRefresh = true) {
+    const int W = 800, H = 480;
+    const auto& prof = g_store.profile;
+    g_gfx.clearScreen(0xFF);
+
+    // Header bar
+    g_gfx.fillRect(0, 0, W, 34, true);
+    int totalDec = 0;
+    float wpr = prof.weighted_avg_pr(&totalDec);
+    char hdr[96];
+    if (wpr >= 0.0f) {
+        std::snprintf(hdr, sizeof(hdr), "SUPER COACH · %s [%s] · Weighted PR %.1f (%dg / %d dec)",
+                      g_store.active_name(), g_store.sdReady ? "SD" : "RAM", wpr, prof.game_count, totalDec);
+    } else {
+        std::snprintf(hdr, sizeof(hdr), "SUPER COACH · %s [%s] · Play games to build profile",
+                      g_store.active_name(), g_store.sdReady ? "SD" : "RAM");
+    }
+    g_gfx.drawCenteredText(FONT_SM, 6, hdr, false, EpdFontFamily::BOLD);
+
+    // Top-Left: Weighted PR Sparkline (x=14..394, y=44..216)
+    const int sx = 14, sy = 44, sw = 380, sh = 172;
+    g_gfx.drawRect(sx, sy, sw, sh, 2, true);
+    g_gfx.drawText(FONT_SM, sx + 10, sy + 6, "PR Over Time (lower is better)", true, EpdFontFamily::BOLD);
+
+    const int gx = sx + 34, gy = sy + 32, gw = sw - 46, gh = 104;
+    g_gfx.drawRect(gx, gy, gw, gh, 1, true);
+
+    if (prof.game_count > 0) {
+        static float rawPr[bg_coach::MAX_GAMES];
+        static float emaPr[bg_coach::MAX_GAMES];
+        float maxPr = 20.0f;
+        for (int i = 0; i < prof.game_count; ++i) {
+            rawPr[i] = prof.games[i].pr_x10 * 0.1f;
+            if (rawPr[i] > maxPr) maxPr = std::ceil(rawPr[i] / 5.0f) * 5.0f;
+        }
+        prof.compute_ema(emaPr);
+        auto yOf = [&](float pr) {
+            float c = (pr > maxPr) ? maxPr : pr;
+            return gy + 6 + static_cast<int>((c / maxPr) * (gh - 12));
+        };
+        auto xOf = [&](int i) {
+            if (prof.game_count == 1) return gx + gw / 2;
+            return gx + 6 + (i * (gw - 12)) / (prof.game_count - 1);
+        };
+
+        // Y-axis labels (0, 5, maxPr) + dashed PR 5 line
+        int y5 = yOf(5.0f);
+        for (int x = gx + 2; x < gx + gw - 2; x += 6) g_gfx.drawLine(x, y5, x + 2, y5, true);
+        char lbl[12];
+        g_gfx.drawText(FONT_XS, sx + 10, gy + 2, "0", true);
+        g_gfx.drawText(FONT_XS, sx + 10, y5 - 6, "5", true);
+        std::snprintf(lbl, sizeof(lbl), "%.0f", maxPr);
+        g_gfx.drawText(FONT_XS, sx + 6, gy + gh - 14, lbl, true);
+
+        // Raw per-game dots + bold EMA line
+        for (int i = 0; i < prof.game_count; ++i) {
+            int cx = xOf(i), cy = yOf(rawPr[i]);
+            if (prof.games[i].result > 0) fill_circle(cx, cy, 3, true);
+            else draw_circle(cx, cy, 3, 1, true);
+            if (i > 0) {
+                int px = xOf(i - 1), py = yOf(emaPr[i - 1]);
+                int nx = xOf(i), ny = yOf(emaPr[i]);
+                g_gfx.drawLine(px, py, nx, ny, 2, true);
+            }
+        }
+
+        auto ov = bg_coach::analyze_curve(rawPr, prof.game_count);
+        char tr[96];
+        std::snprintf(tr, sizeof(tr), "Trend: %s (%s)", ov.badge, ov.phrase);
+        g_gfx.drawText(FONT_XS, sx + 10, sy + sh - 22, tr, true);
+    } else {
+        g_gfx.drawCenteredText(FONT_XS, gy + 44, "Finish a game to plot PR", true);
+    }
+
+    // Top-Right: Top Leaks & Actionable Drills (x=406..786, y=44..216)
+    const int tx = 406, ty = 44, tw = 380, th = 172;
+    g_gfx.drawRect(tx, ty, tw, th, 2, true);
+    g_gfx.drawText(FONT_SM, tx + 10, ty + 6, "Top Leaks & How to Improve", true, EpdFontFamily::BOLD);
+
+    // Rank categories by average loss
+    int order[bg_coach::CAT_COUNT];
+    int activeCats = 0;
+    for (int c = 0; c < bg_coach::CAT_COUNT; ++c) {
+        if (prof.cats[c].count >= 2) order[activeCats++] = c;
+    }
+    for (int i = 1; i < activeCats; ++i) {
+        int key = order[i];
+        float keyAvg = prof.cats[key].total_loss / prof.cats[key].count;
+        int j = i - 1;
+        while (j >= 0 && (prof.cats[order[j]].total_loss / prof.cats[order[j]].count) < keyAvg) {
+            order[j + 1] = order[j];
+            j--;
+        }
+        order[j + 1] = key;
+    }
+
+    if (activeCats == 0) {
+        g_gfx.drawText(FONT_XS, tx + 12, ty + 46, "Play a few turns to detect recurring", true);
+        g_gfx.drawText(FONT_XS, tx + 12, ty + 66, "weaknesses and per-section trend curves.", true);
+    } else {
+        int shown = (activeCats < 2) ? activeCats : 2;
+        for (int k = 0; k < shown; ++k) {
+            int c = order[k];
+            const auto& cs = prof.cats[c];
+            float pr = (cs.total_loss / cs.count) * 500.0f;
+            float histPr[bg_coach::CAT_HIST_MAX];
+            for (int h = 0; h < cs.hist_count; ++h) histPr[h] = cs.hist_x1000[h] * 0.5f;
+            auto tr = bg_coach::analyze_curve(histPr, cs.hist_count);
+            int subC = 0;
+            int topS = prof.top_subpattern(c, &subC);
+
+            int by = ty + 32 + k * 66;
+            char l1[84], l2[84], l3[84];
+            std::snprintf(l1, sizeof(l1), "%d. %s (PR %.1f) · %s", k + 1, bg_coach::cat_name(c), pr, tr.badge);
+            if (topS >= 0 && subC > 0) {
+                std::snprintf(l2, sizeof(l2), "   Fail: %s (%dx)", bg_coach::sub_label(topS), subC);
+                std::snprintf(l3, sizeof(l3), "   Fix: %s", bg_coach::sub_drill(topS));
+            } else {
+                std::snprintf(l2, sizeof(l2), "   Trend: %s", tr.phrase);
+                std::snprintf(l3, sizeof(l3), "   Fix: %s", bg_coach::cat_default_drill(c));
+            }
+            g_gfx.drawText(FONT_XS, tx + 10, by, l1, true);
+            g_gfx.drawText(FONT_XS, tx + 10, by + 18, l2, true);
+            g_gfx.drawText(FONT_XS, tx + 10, by + 36, l3, true);
+        }
+    }
+
+    // Bottom Half: 3 Category Coach Cards per page (3 pages x 3 = 9 categories)
+    const int page = g_insightsPage % 3;
+    const int cardY = 226, cardH = 216, cardW = 248, gap = 14;
+    for (int slot = 0; slot < 3; ++slot) {
+        int c = page * 3 + slot;
+        if (c >= bg_coach::CAT_COUNT) break;
+        const auto& cs = prof.cats[c];
+        int cx = 14 + slot * (cardW + gap);
+        g_gfx.drawRect(cx, cardY, cardW, cardH, 2, true);
+        g_gfx.fillRect(cx, cardY, cardW, 24, true);
+
+        char chdr[48];
+        if (cs.count > 0) {
+            float pr = (cs.total_loss / cs.count) * 500.0f;
+            std::snprintf(chdr, sizeof(chdr), "%s · %.1f", bg_coach::cat_name(c), pr);
+        } else {
+            std::snprintf(chdr, sizeof(chdr), "%s · --", bg_coach::cat_name(c));
+        }
+        g_gfx.drawText(FONT_XS, cx + 6, cardY + 4, chdr, false);
+
+        if (cs.count == 0) {
+            g_gfx.drawText(FONT_XS, cx + 8, cardY + 40, "No decisions yet.", true);
+            g_gfx.drawText(FONT_XS, cx + 8, cardY + 64, bg_coach::cat_default_drill(c), true);
+            continue;
+        }
+
+        // Mini sparkline inside card
+        float histPr[bg_coach::CAT_HIST_MAX];
+        float maxH = 18.0f;
+        for (int h = 0; h < cs.hist_count; ++h) {
+            histPr[h] = cs.hist_x1000[h] * 0.5f;
+            if (histPr[h] > maxH) maxH = histPr[h];
+        }
+        const int mx0 = cx + 8, my0 = cardY + 32, mw0 = cardW - 16, mh0 = 36;
+        g_gfx.drawRect(mx0, my0, mw0, mh0, 1, true);
+        if (cs.hist_count >= 2) {
+            for (int h = 1; h < cs.hist_count; ++h) {
+                int x1 = mx0 + 3 + ((h - 1) * (mw0 - 6)) / (cs.hist_count - 1);
+                int x2 = mx0 + 3 + (h * (mw0 - 6)) / (cs.hist_count - 1);
+                int y1 = my0 + 4 + static_cast<int>((histPr[h - 1] / maxH) * (mh0 - 8));
+                int y2 = my0 + 4 + static_cast<int>((histPr[h] / maxH) * (mh0 - 8));
+                g_gfx.drawLine(x1, y1, x2, y2, 2, true);
+            }
+        }
+
+        auto tr = bg_coach::analyze_curve(histPr, cs.hist_count);
+        int subC = 0;
+        int topS = prof.top_subpattern(c, &subC);
+
+        char tline[64], fline[64];
+        std::snprintf(tline, sizeof(tline), "%s (%d dec)", tr.badge, cs.count);
+        g_gfx.drawText(FONT_XS, cx + 8, cardY + 76, tline, true);
+        g_gfx.drawText(FONT_XS, cx + 8, cardY + 96, tr.phrase, true);
+
+        if (topS >= 0 && subC > 0) {
+            std::snprintf(fline, sizeof(fline), "Fail: %s (%dx)", bg_coach::sub_label(topS), subC);
+        } else {
+            std::snprintf(fline, sizeof(fline), "Fail: none recurring yet");
+        }
+        g_gfx.drawText(FONT_XS, cx + 8, cardY + 120, fline, true);
+
+        // Two-line wrap for drill text
+        const char* drill = (topS >= 0 && subC > 0) ? bg_coach::sub_drill(topS) : bg_coach::cat_default_drill(c);
+        char d1[38], d2[44];
+        int split = 32;
+        int dlen = static_cast<int>(std::strlen(drill));
+        if (dlen <= split) {
+            std::snprintf(d1, sizeof(d1), "%s", drill);
+            d2[0] = '\0';
+        } else {
+            while (split > 16 && drill[split] != ' ') split--;
+            std::snprintf(d1, sizeof(d1), "%.*s", split, drill);
+            std::snprintf(d2, sizeof(d2), "%s", drill + split + (drill[split] == ' ' ? 1 : 0));
+        }
+        g_gfx.drawText(FONT_XS, cx + 8, cardY + 144, "Improve:", true);
+        g_gfx.drawText(FONT_XS, cx + 8, cardY + 164, d1, true);
+        if (d2[0]) g_gfx.drawText(FONT_XS, cx + 8, cardY + 184, d2, true);
+    }
+
+    // Footer bar
+    char ftr[80];
+    std::snprintf(ftr, sizeof(ftr), "Page %d/3  |  PREV / NEXT: Categories  |  BACK / OK: Return to Board", page + 1);
+    g_gfx.drawCenteredText(FONT_XS, H - 24, ftr, true);
+
+    g_gfx.displayBuffer(fullRefresh ? HalDisplay::FULL_REFRESH : HalDisplay::FAST_REFRESH);
 }
 
 void start_next_game_in_match(bool fullRefresh = true) {
@@ -733,6 +964,10 @@ void start_next_game_in_match(bool fullRefresh = true) {
     g_cursorIdx = 0;
     g_lastAiDestMask = 0;
     g_isOpeningRoll = true;
+    g_gameEqLoss = 0.0f;
+    g_gameDecisions = 0;
+    g_gameBlunders = 0;
+    g_gamePlyCount = 0;
     g_phase = PHASE_WAIT_ROLL;
     if (g_match.is_crawford_game) {
         std::snprintf(g_eqLine, sizeof(g_eqLine), "Crawford game (no cube)! Press ROLL.");
@@ -749,6 +984,10 @@ void start_next_game_in_match(bool fullRefresh = true) {
 void start_new_game() {
     g_match.reset_match(g_matchTarget);
     g_matchWinner = 0;
+    g_gameEqLoss = 0.0f;
+    g_gameDecisions = 0;
+    g_gameBlunders = 0;
+    g_gamePlyCount = 0;
     g_totalEqLoss = 0.0f;
     g_gradedDecisions = 0;
     g_blunders = 0;
@@ -759,15 +998,20 @@ void finish_game(bg::Player winner, int basePoints, const char* reason) {
     int pts = basePoints * g_match.cube_value;
     g_matchWinner = g_match.record_game_win(winner, pts);
     g_phase = PHASE_GAME_OVER;
-    float pr = (g_gradedDecisions > 0) ? (g_totalEqLoss / g_gradedDecisions) * 500.0f : 0.0f;
+    float gamePr = (g_gameDecisions > 0) ? (g_gameEqLoss / g_gameDecisions) * 500.0f : 0.0f;
+    if (g_gameDecisions > 0) {
+        g_store.profile.record_game(gamePr, g_gameDecisions, g_gameBlunders, (winner == bg::WHITE) ? 1 : -1);
+        g_store.save_active();
+    }
+    float matchPr = (g_gradedDecisions > 0) ? (g_totalEqLoss / g_gradedDecisions) * 500.0f : gamePr;
     if (g_matchWinner != 0) {
         std::snprintf(g_eqLine, sizeof(g_eqLine), "%s WINS MATCH %d-%d! PR %.1f",
                       (g_matchWinner > 0) ? "YOU" : "AI",
-                      g_match.white_score, g_match.black_score, pr);
+                      g_match.white_score, g_match.black_score, matchPr);
     } else {
-        std::snprintf(g_eqLine, sizeof(g_eqLine), "%s +%d (%s) · %d-%d · OK:next",
+        std::snprintf(g_eqLine, sizeof(g_eqLine), "%s +%d (%s) · %d-%d · PR %.1f · OK:next",
                       (winner == bg::WHITE) ? "You" : "AI", pts, reason,
-                      g_match.white_score, g_match.black_score);
+                      g_match.white_score, g_match.black_score, gamePr);
     }
     draw_screen(true);
 }
@@ -812,9 +1056,11 @@ void begin_human_roll() {
         return;
     }
 
-    // Precompute Coach 1-ply analysis (fast on ESP32: Level 3 top-8 ~120ms)
+    // Precompute Coach analysis (Level 2 = 0-ply v3, PR 2.9, ~50ms on ESP32-C3!)
     if (g_showEquity && g_legal.count > 1) {
-        g_coachStats = bg::search_best_move(g_board, g_legal, 3, next_rand());
+        uint32_t ct0 = millis();
+        g_coachStats = bg::search_best_move(g_board, g_legal, 2, next_rand());
+        Serial.printf("[COACH] 0-ply %d moves in %lu ms\n", g_legal.count, static_cast<unsigned long>(millis() - ct0));
         for (int i = 0; i < g_legal.count; ++i) {
             g_legalEq0[i] = bg::evaluate_board(g_legal.moves[i].result, bg::WHITE);
             for (int t = 0; t < g_coachStats.top_count; ++t) {
@@ -872,6 +1118,7 @@ void run_ai_turn(bool skipCubeCheck = false) {
     }
 
     int res = g_board.game_result();
+    g_gamePlyCount++;
     if (res != 0) {
         const char* r = (std::abs(res) == 3) ? "BG" : (std::abs(res) == 2) ? "Gammon" : "Win";
         finish_game((res > 0) ? bg::WHITE : bg::BLACK, std::abs(res), r);
@@ -898,9 +1145,22 @@ void confirm_human_move(int moveIdx) {
         float playedEq = g_legalEq0[moveIdx];
         float loss = bestEq - playedEq;
         if (loss < 0.0f) loss = 0.0f;
+        g_gameEqLoss += loss;
+        g_gameDecisions++;
+        if (loss >= 0.14f) g_gameBlunders++;
         g_totalEqLoss += loss;
         g_gradedDecisions++;
         if (loss >= 0.14f) g_blunders++;
+
+        // Classify move into Super Coach category + sub-pattern & persist
+        bg_coach::Category cat = bg_coach::CAT_GENERAL;
+        int subIdx = bg_coach::SUB_FLEXIBILITY;
+        char whyStr[32] = "";
+        bg_coach::classify_move(g_board, g_gamePlyCount,
+                                g_legal.moves[moveIdx],
+                                g_legal.moves[g_coachStats.best_move_index],
+                                cat, subIdx, whyStr, sizeof(whyStr));
+        g_store.profile.record_decision(cat, loss, subIdx);
 
         char bestStr[40];
         format_seq(g_legal.moves[g_coachStats.best_move_index], bg::WHITE, bestStr, sizeof(bestStr));
@@ -908,8 +1168,13 @@ void confirm_human_move(int moveIdx) {
             std::snprintf(g_eqLine, sizeof(g_eqLine), "EQ %+.2f | Best play! (-0.00)", playedEq);
         } else {
             const char* grade = (loss < 0.045f) ? "Good" : (loss < 0.085f) ? "Inacc" : (loss < 0.14f) ? "Mistake" : "BLUNDER";
-            std::snprintf(g_eqLine, sizeof(g_eqLine), "EQ %+.2f | %s (-%.2f) best: %s",
-                          playedEq, grade, loss, bestStr);
+            if (loss >= 0.045f && whyStr[0]) {
+                std::snprintf(g_eqLine, sizeof(g_eqLine), "%s (-%.2f) best %s · %s",
+                              grade, loss, bestStr, whyStr);
+            } else {
+                std::snprintf(g_eqLine, sizeof(g_eqLine), "EQ %+.2f | %s (-%.2f) best: %s",
+                              playedEq, grade, loss, bestStr);
+            }
         }
     }
 
@@ -920,6 +1185,7 @@ void confirm_human_move(int moveIdx) {
     g_cursorIdx = 0;
 
     int res = g_board.game_result();
+    g_gamePlyCount++;
     if (res != 0) {
         const char* r = (std::abs(res) == 3) ? "BG" : (std::abs(res) == 2) ? "Gammon" : "Win";
         finish_game((res > 0) ? bg::WHITE : bg::BLACK, std::abs(res), r);
@@ -932,9 +1198,14 @@ void confirm_human_move(int moveIdx) {
 } // namespace
 
 void setup() {
+    Serial.begin(115200);
+    delay(150);
+    Serial.println("[BOOT] 1 gpio.begin");
     g_gpio.begin();
+    Serial.println("[BOOT] 2 display.begin");
     g_display.begin();
 
+    Serial.println("[BOOT] 3 gfx fonts");
     g_gfx.setOrientation(GfxRenderer::LandscapeCounterClockwise);
     g_gfx.insertFont(FONT_XS, EpdFontFamily(&g_fontXsReg));
     g_gfx.insertFont(FONT_SM, EpdFontFamily(&g_fontSmReg, &g_fontSmBold));
@@ -944,7 +1215,13 @@ void setup() {
     g_rng = static_cast<uint32_t>(esp_random()) ^ static_cast<uint32_t>(micros());
     if (g_rng == 0) g_rng = 0xCAFEBABEu;
 
+    // Initialize SD card multi-player Super Coach store (falls back cleanly to RAM if no SD)
+    Serial.println("[BOOT] 4 sd store.begin");
+    g_store.begin();
+
+    Serial.println("[BOOT] 5 start_new_game");
     start_new_game();
+    Serial.println("[BOOT] 6 ready");
 }
 
 // Procedural Persian / Turkish Tavla marquetry rosette sleep screen (800 x 480)
@@ -1159,13 +1436,45 @@ void trigger_hint() {
 void loop() {
     g_gpio.update();
 
-    // Long-press POWER -> marquetry lock screen + clean deep sleep
+    static unsigned long lastHeartbeat = 0;
+    if (millis() - lastHeartbeat >= 5000) {
+        lastHeartbeat = millis();
+        Serial.printf("[LOOP] alive ms=%lu phase=%d menu=%d ins=%d\n",
+                      lastHeartbeat, static_cast<int>(g_phase), g_menuOpen ? 1 : 0, g_insightsOpen ? 1 : 0);
+    }
+    if (g_gpio.wasAnyPressed()) {
+        for (uint8_t b = 0; b <= HalGPIO::BTN_POWER; ++b) {
+            if (g_gpio.wasPressed(b)) {
+                Serial.printf("[BTN] pressed id=%u phase=%d\n", b, static_cast<int>(g_phase));
+            }
+        }
+    }
+
+    // Long-press POWER -> save profile + marquetry lock screen + clean deep sleep
     if (g_gpio.isPressed(HalGPIO::BTN_POWER) && g_gpio.getHeldTime() > 1200) {
+        Serial.println("[SLEEP] power long-press -> saving & sleeping");
+        g_store.save_active();
         enter_sleep_with_marquetry();
     }
 
-    // Overlay Menu handling
+    // Super Coach Insights full-screen navigation
     const bool menuPressed = g_gpio.wasPressed(KEY_MENU_A) || g_gpio.wasPressed(KEY_MENU_B);
+    if (g_insightsOpen) {
+        if (g_gpio.wasPressed(KEY_PREV)) {
+            g_insightsPage = (g_insightsPage + 2) % 3;
+            draw_insights_screen(false);
+        } else if (g_gpio.wasPressed(KEY_NEXT)) {
+            g_insightsPage = (g_insightsPage + 1) % 3;
+            draw_insights_screen(false);
+        } else if (g_gpio.wasPressed(KEY_BACK) || g_gpio.wasPressed(KEY_OK) || menuPressed) {
+            g_insightsOpen = false;
+            draw_screen(true);
+        }
+        delay(15);
+        return;
+    }
+
+    // Overlay Menu handling
     if (g_menuOpen) {
         if (g_gpio.wasPressed(KEY_PREV)) {
             g_menuCursor = (g_menuCursor + MENU_ITEM_COUNT - 1) % MENU_ITEM_COUNT;
@@ -1182,11 +1491,21 @@ void loop() {
                     g_menuOpen = false;
                     draw_screen();
                     break;
-                case 1: // Cycle AI Level 1..4
+                case 1: // Coach Insights
+                    g_menuOpen = false;
+                    g_insightsOpen = true;
+                    g_insightsPage = 0;
+                    draw_insights_screen(true);
+                    break;
+                case 2: // Switch Player Profile (SD)
+                    g_store.switch_profile(g_store.activeIdx + 1);
+                    draw_screen();
+                    break;
+                case 3: // Cycle AI Level 1..4
                     g_aiLevel = (g_aiLevel % 4) + 1;
                     draw_screen();
                     break;
-                case 2: // Cycle Match target: 0 (Money) -> 3 -> 5 -> 7
+                case 4: // Cycle Match target: 0 (Money) -> 3 -> 5 -> 7
                     if (g_matchTarget == 0) g_matchTarget = 3;
                     else if (g_matchTarget == 3) g_matchTarget = 5;
                     else if (g_matchTarget == 5) g_matchTarget = 7;
@@ -1194,15 +1513,33 @@ void loop() {
                     g_menuOpen = false;
                     start_new_game();
                     break;
-                case 3: // Toggle Equity Coach
+                case 5: // Toggle Equity Coach
                     g_showEquity = !g_showEquity;
                     draw_screen();
                     break;
-                case 4: // New Match
+                case 6: // Resign Game (exact single / gammon / backgammon stake)
+                    g_menuOpen = false;
+                    if (g_phase != PHASE_GAME_OVER) {
+                        int stake = 1;
+                        if (g_board.white_off == 0) {
+                            bool inOpp = (g_board.white_bar > 0);
+                            for (int pt = 19; pt <= 24; ++pt) {
+                                if (g_board.points[pt] > 0) inOpp = true;
+                            }
+                            stake = inOpp ? 3 : 2;
+                        }
+                        const char* lbl = (stake == 3) ? "resigned BG" : (stake == 2) ? "resigned G" : "resigned";
+                        finish_game(bg::BLACK, stake, lbl);
+                    } else {
+                        draw_screen();
+                    }
+                    break;
+                case 7: // New Match
                     g_menuOpen = false;
                     start_new_game();
                     break;
-                case 5: // Sleep
+                case 8: // Sleep
+                    g_store.save_active();
                     enter_sleep_with_marquetry();
                     break;
             }
@@ -1229,6 +1566,7 @@ void loop() {
     if (g_phase == PHASE_CUBE_OFFER) {
         if (g_gpio.wasPressed(KEY_OK)) {
             g_match.apply_double_accepted(bg::BLACK);
+            g_store.profile.record_decision(bg_coach::CAT_CUBE, g_pendingAiCube.opp_should_take ? 0.0f : 0.12f, bg_coach::SUB_CUBE_ERROR);
             if (g_showEquity) {
                 std::snprintf(g_eqLine, sizeof(g_eqLine), "You TOOK (%s) · Cube %d",
                               g_pendingAiCube.opp_should_take ? "Correct Take" : "Error: Drop!",
@@ -1237,6 +1575,7 @@ void loop() {
             g_phase = PHASE_AI_TURN;
             run_ai_turn(true); // AI now rolls with the accepted cube!
         } else if (g_gpio.wasPressed(KEY_BACK)) {
+            g_store.profile.record_decision(bg_coach::CAT_CUBE, g_pendingAiCube.opp_should_take ? 0.12f : 0.0f, bg_coach::SUB_CUBE_ERROR);
             const char* note = g_pendingAiCube.opp_should_take ? "Dropped (Takeable!)" : "Good Drop";
             finish_game(bg::BLACK, 1, note);
         }
@@ -1248,6 +1587,10 @@ void loop() {
         if (g_gpio.wasPressed(KEY_OK)) {
             if (g_matchWinner != 0) start_new_game();
             else start_next_game_in_match(true);
+        } else if (g_gpio.wasPressed(KEY_NEXT)) {
+            g_menuOpen = true;
+            g_menuCursor = 0;
+            draw_screen();
         }
         delay(20);
         return;
@@ -1258,6 +1601,10 @@ void loop() {
             begin_human_roll();
         } else if (g_gpio.wasPressed(KEY_BACK) && g_match.can_double(bg::WHITE)) {
             offer_human_double();
+        } else if (g_gpio.wasPressed(KEY_NEXT)) {
+            g_menuOpen = true;
+            g_menuCursor = 0;
+            draw_screen();
         }
         delay(20);
         return;
